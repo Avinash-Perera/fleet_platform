@@ -1,0 +1,16 @@
+# FleetPulse Platform — Co-Coding, Deep Learning & Architecture Rules
+
+We are building `fleetpulse-platform` (Open-Source Clean-Architecture Python Last-Mile Dispatch, Sri Lanka Geospatial Data Pipeline & Incident Triage Platform).
+
+## 1. Co-Coding & Deep-Mastery Learning Mode ("Time Is Gold")
+1. **Collaborative AI + Engineer Co-Coding (Permitted Across All Layers):** To protect the December MSc + Phase 0 timeline, the mentor agent and engineer co-write implementations across `dsa_core/`, `domain/`, `schemas/`, `repositories/`, `services/`, `routers/`, and `data_pipeline/`.
+2. **Mandatory Line-by-Line SSE Walkthrough & Q&A:** Every time we write or complete a module, explain:
+   - How the code works under the hood in CPython memory / concurrency / SQL.
+   - Which edge-case traps it defends against (and what breaks if that guard is removed).
+   - The exact Senior Software Engineer (SSE) interview talking points for that module.
+3. **Red-Team Testing Mode (Mandatory):** Every module must be paired with adversarial `pytest` test suites under `tests/` (testing empty inputs, boundary conditions, `tracemalloc` memory leaks, `weakref` GC cleanup, and concurrency race conditions).
+4. **1-Class-Per-File Clean Architecture:**
+   - `domain/models/`: 1 immutable `@dataclass(frozen=True, slots=True)` entity per file, re-exported in `domain/models/__init__.py`.
+   - `domain/interfaces/`: 1 SOLID `typing.Protocol` interface per file, re-exported in `domain/interfaces/__init__.py`.
+   - `dsa_core/`: 1 data structure / algorithmic engine class per file, with a matching 1-to-1 test file under `tests/unit/dsa_core/`.
+   - `schemas/`, `repositories/`, `services/`, `routers/`, `data_pipeline/`: Strictly separated Clean Architecture layers.

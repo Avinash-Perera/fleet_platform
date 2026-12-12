@@ -1,0 +1,48 @@
+"""Custom domain and algorithmic exception hierarchy for FleetPulse."""
+
+from __future__ import annotations
+
+
+class FleetPulseError(Exception):
+    """Base exception for all FleetPulse domain and algorithmic errors."""
+
+
+class RateLimitExceededError(FleetPulseError):
+    """Raised when a caller exceeds the configured request rate limit."""
+
+    def __init__(
+        self,
+        message: str = "Rate limit exceeded.",
+        *,
+        client_id: str | None = None,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.client_id = client_id
+        self.retry_after_seconds = retry_after_seconds
+
+
+class EmptyStructureError(FleetPulseError):
+    """Raised when popping, dequeuing, or peeking an empty data structure."""
+
+
+class InvalidCommandError(FleetPulseError):
+    """Raised when a dispatch command or command expression violates invariants."""
+
+
+class CycleDetectedError(FleetPulseError):
+    """Raised when a circular route or cyclic zone dependency is detected."""
+
+
+class RecursionDepthExceededError(FleetPulseError):
+    """Raised when recursive traversal exceeds the configured MAX_DEPTH guard."""
+
+
+__all__ = [
+    "CycleDetectedError",
+    "EmptyStructureError",
+    "FleetPulseError",
+    "InvalidCommandError",
+    "RateLimitExceededError",
+    "RecursionDepthExceededError",
+]

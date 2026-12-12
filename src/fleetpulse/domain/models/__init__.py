@@ -1,0 +1,21 @@
+"""Immutable pure-Python domain entities for FleetPulse.
+
+Each entity resides in its own dedicated module (1 class per file) and is
+re-exported here for clean package-level imports.
+"""
+
+from __future__ import annotations
+
+from fleetpulse.domain.models.delivery_zone import DeliveryZone
+from fleetpulse.domain.models.dispatch_command import DispatchCommand
+from fleetpulse.domain.models.driver import Driver
+from fleetpulse.domain.models.parcel import Parcel
+from fleetpulse.domain.models.route_stop import RouteStop
+
+__all__ = [
+    "DeliveryZone",
+    "DispatchCommand",
+    "Driver",
+    "Parcel",
+    "RouteStop",
+]
