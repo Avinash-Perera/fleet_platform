@@ -14,6 +14,7 @@ from fleetpulse.dsa_core.undo_stack import (
     DispatcherUndoStack,
     validate_batch_command_brackets,
 )
+from fleetpulse.dsa_core.zone_bst import ZoneHierarchyBst
 
 __all__ = [
     "DispatcherUndoStack",
@@ -22,5 +23,6 @@ __all__ = [
     "RouteCycleDetector",
     "RouteNode",
     "SlidingWindowRateLimiter",
+    "ZoneHierarchyBst",
     "validate_batch_command_brackets",
 ]
