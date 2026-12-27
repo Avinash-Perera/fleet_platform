@@ -131,8 +131,10 @@ class TestMergeKStreams:
         merged_iter = LogStreamMerger.merge_k_streams([s0, s1, s2, s3])
         merged = []
         while True:
-            event = next(merged_iter, None)   # Calls next() -> runs merge_k_streams up to `yield event`!
-            if event is None:                 # When all streams finish, stops!
+            event = next(
+                merged_iter, None
+            )  # Calls next() -> runs merge_k_streams up to `yield event`!
+            if event is None:  # When all streams finish, stops!
                 break
             merged.append(event)
 

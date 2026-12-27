@@ -38,7 +38,17 @@ class RecursionDepthExceededError(FleetPulseError):
     """Raised when recursive traversal exceeds the configured MAX_DEPTH guard."""
 
 
+class AuthenticationError(FleetPulseError):
+    """Raised when credentials or an access token are missing, invalid, or expired."""
+
+
+class AuthorizationError(FleetPulseError):
+    """Raised when an authenticated principal lacks permission for an action."""
+
+
 __all__ = [
+    "AuthenticationError",
+    "AuthorizationError",
     "CycleDetectedError",
     "EmptyStructureError",
     "FleetPulseError",

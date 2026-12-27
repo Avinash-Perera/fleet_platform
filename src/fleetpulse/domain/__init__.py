@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-from fleetpulse.domain.interfaces import CacheProvider, DispatchRepository, RateLimiter
+from fleetpulse.domain.interfaces import (
+    CacheProvider,
+    DispatchRepository,
+    RateLimiter,
+    TokenVerifier,
+)
 from fleetpulse.domain.models import (
+    AuthenticatedUser,
     DeliveryZone,
     DispatchCommand,
     Driver,
     Parcel,
     RouteStop,
+    UserRole,
 )
 
 __all__ = [
+    "AuthenticatedUser",
     "CacheProvider",
     "DeliveryZone",
     "DispatchCommand",
@@ -20,4 +28,6 @@ __all__ = [
     "Parcel",
     "RateLimiter",
     "RouteStop",
+    "TokenVerifier",
+    "UserRole",
 ]

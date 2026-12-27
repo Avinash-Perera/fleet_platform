@@ -6,6 +6,7 @@ re-exported here for clean package-level imports.
 
 from __future__ import annotations
 
+from fleetpulse.domain.models.auth_user import AuthenticatedUser, UserRole
 from fleetpulse.domain.models.delivery_zone import DeliveryZone
 from fleetpulse.domain.models.dispatch_command import DispatchCommand
 from fleetpulse.domain.models.driver import Driver
@@ -13,9 +14,11 @@ from fleetpulse.domain.models.parcel import Parcel
 from fleetpulse.domain.models.route_stop import RouteStop
 
 __all__ = [
+    "AuthenticatedUser",
     "DeliveryZone",
     "DispatchCommand",
     "Driver",
     "Parcel",
     "RouteStop",
+    "UserRole",
 ]
