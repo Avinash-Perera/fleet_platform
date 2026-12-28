@@ -46,10 +46,19 @@ class AuthorizationError(FleetPulseError):
     """Raised when an authenticated principal lacks permission for an action."""
 
 
+class DuplicateEmailError(FleetPulseError):
+    """Raised when creating a user whose email is already registered."""
+
+    def __init__(self, email: str) -> None:
+        super().__init__(f"Email already registered: {email}")
+        self.email = email
+
+
 __all__ = [
     "AuthenticationError",
     "AuthorizationError",
     "CycleDetectedError",
+    "DuplicateEmailError",
     "EmptyStructureError",
     "FleetPulseError",
     "InvalidCommandError",
