@@ -26,7 +26,7 @@ Tests compile the statement for the PostgreSQL dialect and assert the literal `F
 ## 3. Redis `INCR` + `EXPIRE`
 
 ```python
-async with redis.pipeline(transaction=True) as pipe:   # MULTI ... EXEC
+async with redis.pipeline(transaction=True) as pipe:  # MULTI ... EXEC
     pipe.incr(key)
     pipe.expire(key, ttl, nx=True)
     results = await pipe.execute()
@@ -43,7 +43,8 @@ pubsub = redis.pubsub()
 try:
     await pubsub.subscribe(channel)
     async for message in pubsub.listen():
-        if message["type"] == "message": yield message["data"]
+        if message["type"] == "message":
+            yield message["data"]
 finally:
     await pubsub.unsubscribe(channel)
     await pubsub.aclose()
