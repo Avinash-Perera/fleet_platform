@@ -103,6 +103,7 @@ async def issue_ws_ticket(
 ) -> WsTicketResponse:
     """Issue a single-use, 30-second WebSocket authentication ticket."""
     principal, jti, iat, _ = auth_service.extract_token_metadata(token)
+    exp = auth_service.extract_token_exp(token)
     ticket = secrets.token_urlsafe(32)
     payload = json.dumps(
         {
@@ -112,6 +113,7 @@ async def issue_ws_ticket(
             "zones": sorted(principal.assigned_zones),
             "scopes": sorted(principal.scopes),
             "iat": iat,
+            "exp": exp,
         },
         separators=(",", ":"),
     )
@@ -120,4 +122,3 @@ async def issue_ws_ticket(
 
 
 __all__ = ["WS_TICKET_PREFIX", "WS_TICKET_TTL_SECONDS", "router"]
-

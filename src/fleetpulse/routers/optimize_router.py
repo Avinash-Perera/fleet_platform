@@ -35,4 +35,3 @@ async def optimize_payload(
 
 
 __all__ = ["router"]
-

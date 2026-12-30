@@ -103,4 +103,3 @@ async def test_fixed_window_limiter_shared_across_instances_and_rolls_over() -> 
     # Advance past the 60s fixed window boundary
     now[0] += 61.0
     await worker_b.check("login:1.2.3.4:ann@x.lk")
-

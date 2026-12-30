@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     parcel_cache_ttl_seconds: int = Field(default=60, gt=0)
     cors_allow_origins: list[str] = Field(default_factory=list)
 
+    # HTTP hardening, idempotency, WebSocket bounds, and readiness probes
+    max_request_body_bytes: int = Field(default=1_048_576, gt=0)
+    allowed_hosts: list[str] = Field(default_factory=list)
+    idempotency_ttl_seconds: int = Field(default=86_400, gt=0)
+    ws_max_queue_size: int = Field(default=64, gt=0)
+    ws_heartbeat_seconds: float = Field(default=25.0, gt=0)
+    ws_max_connections_per_user: int = Field(default=5, gt=0)
+    readiness_timeout_seconds: float = Field(default=2.0, gt=0)
+
     # Rate limits (Day 1 defaults retained for backward compatibility)
     rate_limit_requests: int = Field(default=100, gt=0)
     rate_limit_window_seconds: int = Field(default=60, gt=0)

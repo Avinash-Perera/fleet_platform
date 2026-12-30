@@ -376,7 +376,7 @@ async def test_redis_adapters_map_errors_and_always_close_pubsub() -> None:
         async def get(self, key: str) -> str | None:
             raise RedisError("boom")
 
-        async def set(self, key: str, value: str, ex: int | None = None) -> None:
+        async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
             raise RedisError("boom")
 
         async def delete(self, key: str) -> int:
@@ -399,6 +399,8 @@ async def test_redis_adapters_map_errors_and_always_close_pubsub() -> None:
         await cache.get("k")
     with pytest.raises(RepositoryError):
         await cache.put("k", "v", ttl_seconds=5)
+    with pytest.raises(RepositoryError):
+        await cache.put_if_absent("k", "v", ttl_seconds=5)
     with pytest.raises(RepositoryError):
         await cache.delete("k")
     with pytest.raises(RepositoryError):

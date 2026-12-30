@@ -153,6 +153,14 @@ class JwtAuthService:
         """Return the verified `jti` of a valid token (for logout/revocation)."""
         return str(self._decode(token)["jti"])
 
+    def now_timestamp(self) -> float:
+        """Return the current timestamp from the service's injected clock."""
+        return self._clock().timestamp()
+
+    def extract_token_exp(self, token: str) -> int:
+        """Return the verified `exp` Unix timestamp of a valid token."""
+        return int(self._decode(token)["exp"])
+
     def extract_token_metadata(self, token: str) -> tuple[AuthenticatedUser, str, int, int]:
         """Return `(principal, jti, iat, remaining_ttl_seconds)` for a verified token."""
         claims = self._decode(token)

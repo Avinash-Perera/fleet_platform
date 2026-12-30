@@ -9,7 +9,7 @@ from typing import Annotated
 from pydantic import AfterValidator, ConfigDict, Field
 
 REQUEST_CONFIG = ConfigDict(extra="forbid", str_strip_whitespace=True)
-RESPONSE_CONFIG = ConfigDict(extra="forbid", str_strip_whitespace=True, from_attributes=True)
+RESPONSE_CONFIG = ConfigDict(extra="forbid", from_attributes=True)
 
 
 def _require_aware(value: datetime) -> datetime:

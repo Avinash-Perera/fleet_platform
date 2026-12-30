@@ -25,6 +25,7 @@ from fleetpulse.exceptions import (
 from fleetpulse.routers.trace_context import TRACE_ID_HEADER, get_trace_id
 from fleetpulse.schemas.problem_schema import ProblemDetails
 from fleetpulse.services.cursor_codec import InvalidCursorError
+from fleetpulse.services.idempotency_service import InvalidIdempotencyKeyError
 from fleetpulse.services.optimization_service import OptimizationLimitError
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,9 +69,11 @@ def problem_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
         403: "Forbidden",
         404: "Not Found",
         409: "Conflict",
+        413: "Payload Too Large",
         422: "Unprocessable Entity",
         429: "Too Many Requests",
         500: "Internal Server Error",
+        503: "Service Unavailable",
         504: "Gateway Timeout",
     }
     return {
@@ -125,12 +128,15 @@ def register_error_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(InvalidCursorError)
-    async def handle_invalid_cursor(request: Request, exc: InvalidCursorError) -> JSONResponse:
+    @app.exception_handler(InvalidIdempotencyKeyError)
+    async def handle_bad_request_value(
+        request: Request, exc: InvalidCursorError | InvalidIdempotencyKeyError
+    ) -> JSONResponse:
         return problem_response(
             request=request,
             status=400,
             title="Bad Request",
-            detail=str(exc) or "Invalid pagination cursor.",
+            detail=str(exc) or "Invalid request parameter.",
         )
 
     @app.exception_handler(OptimizationLimitError)
@@ -226,4 +232,3 @@ def register_error_handlers(app: FastAPI) -> None:
 
 
 __all__ = ["PROBLEM_MEDIA_TYPE", "problem_response", "problem_responses", "register_error_handlers"]
-

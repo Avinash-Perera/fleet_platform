@@ -28,4 +28,3 @@ class ParcelRecord:
 
 
 __all__ = ["ParcelRecord", "ParcelStatus"]
-

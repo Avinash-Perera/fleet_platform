@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from concurrent.futures import Executor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
@@ -24,8 +24,10 @@ from fleetpulse.domain.models import AuthenticatedUser
 from fleetpulse.exceptions import AuthenticationError
 from fleetpulse.repositories.postgres_dispatch_repo import PostgresDispatchRepository
 from fleetpulse.repositories.postgres_user_repo import PostgresUserRepository
+from fleetpulse.routers.trace_context import set_user_id
 from fleetpulse.services.auth_policy import AuthorizationPolicy
 from fleetpulse.services.dispatch_service import DispatchService
+from fleetpulse.services.idempotency_service import IdempotencyService
 from fleetpulse.services.jwt_auth_service import JwtAuthService
 from fleetpulse.services.optimization_service import OptimizationService
 from fleetpulse.services.post_commit import PostCommitActions
@@ -38,10 +40,11 @@ _BEARER = HTTPBearer(auto_error=False)
 
 @dataclass(slots=True)
 class RequestUnitOfWork:
-    """Per-request transaction boundary and after-commit side-effect collector."""
+    """Per-request transaction boundary, post-commit queue, and rollback cleanup queue."""
 
     session: AsyncSession | None
     post_commit: PostCommitActions
+    on_rollback: PostCommitActions = field(default_factory=PostCommitActions)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -65,26 +68,32 @@ def get_auth_service(request: Request) -> JwtAuthService:
 
 
 async def get_uow(request: Request) -> AsyncIterator[RequestUnitOfWork]:
-    """Commit once on success, then run post-commit actions; rollback and skip on error."""
+    """Commit once on success, then run post-commit actions; rollback and run cleanup on error."""
     session_factory = cast(
         async_sessionmaker[AsyncSession] | None,
         getattr(request.app.state, "session_factory", None),
     )
     post_commit = PostCommitActions()
+    on_rollback = PostCommitActions()
 
     if session_factory is None:
-        uow = RequestUnitOfWork(session=None, post_commit=post_commit)
-        yield uow
+        uow = RequestUnitOfWork(session=None, post_commit=post_commit, on_rollback=on_rollback)
+        try:
+            yield uow
+        except Exception:
+            await on_rollback.run(_LOGGER)
+            raise
         await post_commit.run(_LOGGER)
         return
 
     async with session_factory() as session:
-        uow = RequestUnitOfWork(session=session, post_commit=post_commit)
+        uow = RequestUnitOfWork(session=session, post_commit=post_commit, on_rollback=on_rollback)
         try:
             yield uow
             await session.commit()
         except Exception:
             await session.rollback()
+            await on_rollback.run(_LOGGER)
             raise
     # Outside the rollback block: post-commit failures never fail a committed request.
     await post_commit.run(_LOGGER)
@@ -165,6 +174,13 @@ def get_triage_engine(
     return TriageRuleEngine(cache=cache)
 
 
+def get_idempotency_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    cache: Annotated[AsyncCacheProvider, Depends(get_cache)],
+) -> IdempotencyService:
+    return IdempotencyService(cache=cache, ttl_seconds=settings.idempotency_ttl_seconds)
+
+
 def get_bearer_token(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER)],
 ) -> str:
@@ -174,10 +190,14 @@ def get_bearer_token(
 
 
 async def get_current_user(
+    request: Request,
     token: Annotated[str, Depends(get_bearer_token)],
     auth_service: Annotated[JwtAuthService, Depends(get_auth_service)],
 ) -> AuthenticatedUser:
-    return await auth_service.verify_active_token(token)
+    user = await auth_service.verify_active_token(token)
+    set_user_id(user.user_id)
+    request.state.user_id = user.user_id
+    return user
 
 
 def get_login_rate_limiter(
@@ -229,6 +249,7 @@ __all__ = [
     "get_current_user",
     "get_dispatch_repo",
     "get_dispatch_service",
+    "get_idempotency_service",
     "get_login_rate_limiter",
     "get_optimization_service",
     "get_policy",
@@ -236,4 +257,3 @@ __all__ = [
     "get_uow",
     "get_user_repo",
 ]
-

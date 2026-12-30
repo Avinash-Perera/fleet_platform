@@ -20,4 +20,3 @@ class ParcelPage:
 
 
 __all__ = ["ParcelPage"]
-

@@ -131,6 +131,9 @@ async def test_cache_outage_falls_back_to_live_evaluation() -> None:
         async def put(self, key: str, value: str, ttl_seconds: int | None = None) -> None:
             raise RepositoryError("Redis down")
 
+        async def put_if_absent(self, key: str, value: str, ttl_seconds: int | None = None) -> bool:
+            raise RepositoryError("Redis down")
+
         async def delete(self, key: str) -> bool:
             raise RepositoryError("Redis down")
 

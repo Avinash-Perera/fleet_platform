@@ -20,4 +20,3 @@ class ProblemDetails(BaseModel):
 
 
 __all__ = ["ProblemDetails"]
-

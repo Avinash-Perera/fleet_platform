@@ -17,6 +17,10 @@ class AsyncCacheProvider(Protocol):
         """Store `value` under `key` with an optional TTL."""
         ...
 
+    async def put_if_absent(self, key: str, value: str, ttl_seconds: int | None = None) -> bool:
+        """Atomically store `value` only if `key` does not exist; return `True` if set."""
+        ...
+
     async def delete(self, key: str) -> bool:
         """Delete `key`, returning `True` if it existed."""
         ...

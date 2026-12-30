@@ -11,6 +11,15 @@ from fleetpulse.services.cursor_codec import (
     encode_cursor,
 )
 from fleetpulse.services.dispatch_service import DispatchService
+from fleetpulse.services.idempotency_service import (
+    IDEMPOTENCY_HEADER,
+    IDEMPOTENT_REPLAYED_HEADER,
+    IdempotencyDecision,
+    IdempotencyService,
+    InvalidIdempotencyKeyError,
+    hash_request_payload,
+    validate_idempotency_key,
+)
 from fleetpulse.services.jwt_auth_service import JwtAuthService, hash_jti
 from fleetpulse.services.optimization_service import OptimizationLimitError, OptimizationService
 from fleetpulse.services.post_commit import PostCommitAction, PostCommitActions
@@ -32,7 +41,12 @@ __all__ = [
     "DispatchService",
     "ExpressSlaSpikeRule",
     "FixedWindowRateLimiter",
+    "IDEMPOTENCY_HEADER",
+    "IDEMPOTENT_REPLAYED_HEADER",
+    "IdempotencyDecision",
+    "IdempotencyService",
     "InvalidCursorError",
+    "InvalidIdempotencyKeyError",
     "JwtAuthService",
     "MonsoonRoadClosureRule",
     "OptimizationLimitError",
@@ -45,4 +59,6 @@ __all__ = [
     "decode_cursor",
     "encode_cursor",
     "hash_jti",
+    "hash_request_payload",
+    "validate_idempotency_key",
 ]

@@ -43,6 +43,14 @@ class RedisCacheProvider:
         except RedisError as exc:
             raise RepositoryError("Cache write failed.") from exc
 
+    async def put_if_absent(self, key: str, value: str, ttl_seconds: int | None = None) -> bool:
+        """Atomically SET `key` only if absent (`SET key value EX ttl NX`)."""
+        _validate_ttl(ttl_seconds)
+        try:
+            return bool(await self._redis.set(key, value, ex=ttl_seconds, nx=True))
+        except RedisError as exc:
+            raise RepositoryError("Cache conditional write failed.") from exc
+
     async def delete(self, key: str) -> bool:
         try:
             return bool(await self._redis.delete(key))
@@ -98,6 +106,17 @@ class InMemoryAsyncCacheAdapter:
             self._prune_deadlines()
             self._cache.put(key, value, ttl_seconds=ttl_seconds)
             self._set_deadline(key, ttl_seconds)
+
+    async def put_if_absent(self, key: str, value: str, ttl_seconds: int | None = None) -> bool:
+        """Atomically store `value` only when `key` is absent or expired."""
+        _validate_ttl(ttl_seconds)
+        async with self._lock:
+            if self._cache.get(key) is not None:
+                return False
+            self._prune_deadlines()
+            self._cache.put(key, value, ttl_seconds=ttl_seconds)
+            self._set_deadline(key, ttl_seconds)
+            return True
 
     async def delete(self, key: str) -> bool:
         async with self._lock:

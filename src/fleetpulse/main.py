@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from fleetpulse.config import Settings, get_settings
 from fleetpulse.domain.interfaces import (
@@ -23,8 +24,11 @@ from fleetpulse.repositories.database import create_engine_from_settings, create
 from fleetpulse.repositories.redis_cache_provider import RedisCacheProvider
 from fleetpulse.repositories.redis_event_broadcaster import RedisEventBroadcaster
 from fleetpulse.routers.auth_router import router as auth_router
+from fleetpulse.routers.body_limit_middleware import BodySizeLimitMiddleware
 from fleetpulse.routers.dispatch_router import router as dispatch_router
 from fleetpulse.routers.errors import register_error_handlers
+from fleetpulse.routers.health_router import router as health_router
+from fleetpulse.routers.logging_middleware import AccessLogMiddleware
 from fleetpulse.routers.optimize_router import router as optimize_router
 from fleetpulse.routers.parcel_router import router as parcel_router
 from fleetpulse.routers.trace_context import TraceContextMiddleware
@@ -61,6 +65,7 @@ def create_app(
         app.state.settings = resolved
         app.state.policy = AuthorizationPolicy()
         app.state.optimize_semaphore = asyncio.Semaphore(resolved.optimize_max_concurrency)
+        app.state.ws_active_connections = {}
         app.state.dispatch_repo_override = dispatch_repo
         app.state.user_repo_override = user_repo
 
@@ -127,6 +132,9 @@ def create_app(
         openapi_url="/openapi.json" if is_local else None,
     )
 
+    # Starlette executes add_middleware in LIFO order (last added = outermost).
+    app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=resolved.max_request_body_bytes)
+    app.add_middleware(AccessLogMiddleware)
     if resolved.cors_allow_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -135,14 +143,12 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+    if resolved.allowed_hosts:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=resolved.allowed_hosts)
     app.add_middleware(TraceContextMiddleware)
     register_error_handlers(app)
 
-    @app.get("/healthz", tags=["health"])
-    async def healthz() -> dict[str, str]:
-        """Liveness probe with zero external dependencies."""
-        return {"status": "ok"}
-
+    app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(parcel_router)
     app.include_router(dispatch_router)
