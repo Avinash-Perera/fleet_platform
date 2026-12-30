@@ -26,11 +26,15 @@ Any token issued **before** that timestamp (`claims["iat"] < revoked_at`) is rej
 ```python
 _REVOKED_USER_PREFIX = "revoked:user:"
 
+
 async def revoke_all_user_tokens(self, user_id: str) -> None:
     ttl = self._settings.jwt_access_token_expire_minutes * 60
     if self._cache is None or ttl <= 0:
         return
-    await self._cache.put(f"{_REVOKED_USER_PREFIX}{user_id}", str(int(self._clock().timestamp())), ttl)
+    await self._cache.put(
+        f"{_REVOKED_USER_PREFIX}{user_id}", str(int(self._clock().timestamp())), ttl
+    )
+
 
 async def is_user_revoked(self, user_id: str, iat: int) -> bool:
     if self._cache is None:
@@ -195,9 +199,7 @@ async def rotate_refresh_token(
         )
         raise AuthenticationError("Invalid or expired refresh token.")
 
-    new_raw, new_row = await issue_refresh_token(
-        session, row.user_id, now, family_id=row.family_id
-    )
+    new_raw, new_row = await issue_refresh_token(session, row.user_id, now, family_id=row.family_id)
     row.revoked_at = now
     row.replaced_by_id = new_row.token_id
     await session.flush()
@@ -315,6 +317,7 @@ uv add pyotp cryptography
 # On UserModel:
 mfa_enabled: Mapped[bool] = mapped_column(default=False)
 totp_secret_encrypted: Mapped[str | None] = mapped_column(String(255), default=None)
+
 
 # Separate table for single-use backup codes (stored hashed with Argon2id or SHA-256):
 class MfaRecoveryCodeModel(Base):

@@ -18,7 +18,13 @@ def _require_aware(value: datetime) -> datetime:
     return value
 
 
-NonBlankStr = Annotated[str, Field(min_length=1, max_length=256)]
+def _reject_nul_byte(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("String must not contain NUL bytes.")
+    return value
+
+
+NonBlankStr = Annotated[str, Field(min_length=1, max_length=256), AfterValidator(_reject_nul_byte)]
 AwareDatetime = Annotated[datetime, AfterValidator(_require_aware)]
 PositiveWeightKg = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 FeeDecimal = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]

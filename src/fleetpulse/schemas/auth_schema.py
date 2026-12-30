@@ -20,8 +20,15 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     model_config = RESPONSE_CONFIG
 
-    access_token: NonBlankStr
+    access_token: str = Field(min_length=1, max_length=4096)
     token_type: Literal["bearer"] = "bearer"
+    expires_in: int = Field(gt=0)
+
+
+class WsTicketResponse(BaseModel):
+    model_config = RESPONSE_CONFIG
+
+    ticket: NonBlankStr
     expires_in: int = Field(gt=0)
 
 
@@ -43,4 +50,4 @@ class UserPrincipalResponse(BaseModel):
         )
 
 
-__all__ = ["LoginRequest", "TokenResponse", "UserPrincipalResponse"]
+__all__ = ["LoginRequest", "TokenResponse", "UserPrincipalResponse", "WsTicketResponse"]

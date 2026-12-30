@@ -111,3 +111,34 @@ def test_fingerprint_is_deterministic_and_severity_sensitive() -> None:
     assert len(a) == len("triage:fp:") + 64
     assert a == TriageRuleEngine.fingerprint(_req("X "))
     assert a != TriageRuleEngine.fingerprint(_req("x", reported_severity="high"))
+    assert a != TriageRuleEngine.fingerprint(_req("x", parcel_id="P-1"))
+
+
+def test_rules_do_not_downgrade_reported_severity() -> None:
+    sla = ExpressSlaSpikeRule().evaluate(_req("odd", reported_severity="critical"))
+    assert sla.severity is IncidentSeverity.CRITICAL
+    backlog = DepotBacklogRule().evaluate(_req("depot backlog", reported_severity="high"))
+    assert backlog.severity is IncidentSeverity.HIGH
+
+
+async def test_cache_outage_falls_back_to_live_evaluation() -> None:
+    from fleetpulse.exceptions import RepositoryError
+
+    class BrokenCache:
+        async def get(self, key: str) -> str | None:
+            raise RepositoryError("Redis down")
+
+        async def put(self, key: str, value: str, ttl_seconds: int | None = None) -> None:
+            raise RepositoryError("Redis down")
+
+        async def delete(self, key: str) -> bool:
+            raise RepositoryError("Redis down")
+
+        async def pop(self, key: str) -> str | None:
+            raise RepositoryError("Redis down")
+
+        async def incr(self, key: str, ttl_seconds: int | None = None) -> int:
+            raise RepositoryError("Redis down")
+
+    report = await TriageRuleEngine(cache=BrokenCache()).evaluate(_req("flood on A1"))
+    assert "SOP-SL-MONSOON-01" in report.cited_sop_ids

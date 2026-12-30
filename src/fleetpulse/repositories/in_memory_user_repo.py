@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from fleetpulse.domain.models import UserAccount
-from fleetpulse.exceptions import DuplicateEmailError
+from fleetpulse.exceptions import ConflictError, DuplicateEmailError
 
 
 class InMemoryUserRepository:
@@ -27,7 +27,7 @@ class InMemoryUserRepository:
         if normalized.email in self._by_email:
             raise DuplicateEmailError(normalized.email)
         if normalized.user_id in self._by_id:
-            raise ValueError(f"Duplicate user_id: {normalized.user_id}")
+            raise ConflictError(f"User already exists: {normalized.user_id}")
         self._by_id[normalized.user_id] = normalized
         self._by_email[normalized.email] = normalized.user_id
         return normalized

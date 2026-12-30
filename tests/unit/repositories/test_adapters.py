@@ -25,7 +25,7 @@ from fleetpulse.domain.models import (
     UserAccount,
     UserRole,
 )
-from fleetpulse.exceptions import DuplicateEmailError
+from fleetpulse.exceptions import ConflictError, DuplicateEmailError, NotFoundError
 from fleetpulse.repositories import (
     InMemoryAsyncCacheAdapter,
     InMemoryDispatchRepository,
@@ -195,10 +195,10 @@ async def test_create_and_get_parcel() -> None:
 
 async def test_create_parcel_rejects_unknown_zone_and_duplicates() -> None:
     repo = _repo()
-    with pytest.raises(ValueError):
+    with pytest.raises(NotFoundError):
         await repo.create_parcel(_parcel("p1", zone="ghost"))
     await repo.create_parcel(_parcel("p1"))
-    with pytest.raises(ValueError):
+    with pytest.raises(ConflictError):
         await repo.create_parcel(_parcel("p1"))
 
 
@@ -304,8 +304,160 @@ async def test_user_repo_duplicate_email_rejected_and_state_unchanged() -> None:
     assert await repo.get_by_id("u2") is None
 
 
+async def test_claim_validates_zone_and_driver() -> None:
+    repo = _repo()
+    repo.add_driver(Driver("inactive", "Off", "z1", 50.0, active=False))
+    repo.add_driver(Driver("other_zone", "Kandy", "z2", 50.0, active=True))
+    await repo.create_parcel(_parcel("p1"))
+    with pytest.raises(NotFoundError):
+        await repo.claim_next_parcel_for_zone("ghost", "d1")
+    with pytest.raises(NotFoundError):
+        await repo.claim_next_parcel_for_zone("z1", "ghost")
+    with pytest.raises(ConflictError):
+        await repo.claim_next_parcel_for_zone("z1", "inactive")
+    with pytest.raises(ConflictError):
+        await repo.claim_next_parcel_for_zone("z1", "other_zone")
+
+
+async def test_cache_pop_is_atomic() -> None:
+    cache = InMemoryAsyncCacheAdapter()
+    await cache.put("ticket", "payload", ttl_seconds=30)
+    results = await asyncio.gather(*(cache.pop("ticket") for _ in range(10)))
+    assert results.count("payload") == 1
+    assert results.count(None) == 9
+
+
 async def test_user_repo_duplicate_id_rejected() -> None:
     repo = InMemoryUserRepository()
     await repo.create_user(_user())
-    with pytest.raises(ValueError):
+    with pytest.raises(ConflictError):
         await repo.create_user(_user(email="other@x.lk"))
+
+
+async def test_redis_adapters_map_errors_and_always_close_pubsub() -> None:
+    from redis.exceptions import RedisError
+
+    from fleetpulse.exceptions import RepositoryError
+    from fleetpulse.repositories import RedisCacheProvider, RedisEventBroadcaster
+
+    class BrokenPipe:
+        async def __aenter__(self) -> BrokenPipe:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def incr(self, key: str) -> None:
+            return None
+
+        def expire(self, key: str, ttl: int, nx: bool = False) -> None:
+            return None
+
+        async def execute(self) -> list[int]:
+            raise RedisError("pipe down")
+
+    closed = {"flag": False}
+
+    class BrokenPubSub:
+        async def subscribe(self, channel: str) -> None:
+            return None
+
+        async def listen(self) -> AsyncGenerator[dict[str, str]]:
+            raise RedisError("stream dropped")
+            yield {}  # pragma: no cover
+
+        async def unsubscribe(self, channel: str) -> None:
+            raise RedisError("unsubscribe failed")
+
+        async def aclose(self) -> None:
+            closed["flag"] = True
+
+    class BrokenRedis:
+        async def get(self, key: str) -> str | None:
+            raise RedisError("boom")
+
+        async def set(self, key: str, value: str, ex: int | None = None) -> None:
+            raise RedisError("boom")
+
+        async def delete(self, key: str) -> int:
+            raise RedisError("boom")
+
+        async def getdel(self, key: str) -> str | None:
+            raise RedisError("boom")
+
+        def pipeline(self, transaction: bool = True) -> BrokenPipe:
+            return BrokenPipe()
+
+        async def publish(self, channel: str, payload: str) -> int:
+            raise RedisError("boom")
+
+        def pubsub(self) -> BrokenPubSub:
+            return BrokenPubSub()
+
+    cache = RedisCacheProvider(cast(object, BrokenRedis()))  # type: ignore[arg-type]
+    with pytest.raises(RepositoryError):
+        await cache.get("k")
+    with pytest.raises(RepositoryError):
+        await cache.put("k", "v", ttl_seconds=5)
+    with pytest.raises(RepositoryError):
+        await cache.delete("k")
+    with pytest.raises(RepositoryError):
+        await cache.pop("k")
+    with pytest.raises(RepositoryError):
+        await cache.incr("k", ttl_seconds=5)
+
+    bus = RedisEventBroadcaster(cast(object, BrokenRedis()))  # type: ignore[arg-type]
+    with pytest.raises(RepositoryError):
+        await bus.publish("zone:CMB-01", "{}")
+    with pytest.raises(RepositoryError):
+        async for _ in bus.subscribe("zone:CMB-01"):
+            pass
+    assert closed["flag"] is True
+
+
+async def test_postgres_dispatch_repo_maps_integrity_and_sqlalchemy_errors() -> None:
+    from sqlalchemy.exc import IntegrityError, OperationalError
+
+    from fleetpulse.exceptions import RepositoryError
+    from fleetpulse.repositories import PostgresDispatchRepository
+
+    class PgOrigError(Exception):
+        def __init__(self, sqlstate: str, msg: str) -> None:
+            super().__init__(msg)
+            self.sqlstate = sqlstate
+
+    class Savepoint:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        async def __aenter__(self) -> Savepoint:
+            return self
+
+        async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+            if exc is None:
+                raise self._exc
+
+    class FakeSession:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def add(self, obj: object) -> None:
+            return None
+
+        def begin_nested(self) -> Savepoint:
+            return Savepoint(self._exc)
+
+    dup_err = IntegrityError("INSERT", {}, PgOrigError("23505", "duplicate key"))
+    repo_dup = PostgresDispatchRepository(cast(object, FakeSession(dup_err)))  # type: ignore[arg-type]
+    with pytest.raises(ConflictError):
+        await repo_dup.create_parcel(_parcel("p1"))
+
+    fk_err = IntegrityError("INSERT", {}, PgOrigError("23503", "foreign key violation"))
+    repo_fk = PostgresDispatchRepository(cast(object, FakeSession(fk_err)))  # type: ignore[arg-type]
+    with pytest.raises(NotFoundError):
+        await repo_fk.create_parcel(_parcel("p1", zone="ghost"))
+
+    op_err = OperationalError("INSERT", {}, Exception("connection reset"))
+    repo_op = PostgresDispatchRepository(cast(object, FakeSession(op_err)))  # type: ignore[arg-type]
+    with pytest.raises(RepositoryError):
+        await repo_op.create_parcel(_parcel("p1"))

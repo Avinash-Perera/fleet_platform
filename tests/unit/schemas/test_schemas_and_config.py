@@ -147,7 +147,9 @@ def test_parcel_response_from_domain_round_trip() -> None:
     resp = ParcelResponse.from_domain(parcel)
     restored = ParcelResponse.model_validate_json(resp.model_dump_json())
     assert restored == resp
-    assert Parcel(**restored.model_dump()) == parcel
+    assert restored.status == "PENDING"
+    assert restored.assigned_driver_id is None
+    assert restored.to_parcel() == parcel
 
 
 def test_authenticated_user_immutable_and_hashable() -> None:
@@ -196,12 +198,43 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> No
 def test_settings_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FLEETPULSE_ENVIRONMENT", "production")
+    monkeypatch.setenv("FLEETPULSE_JWT_SECRET_KEY", "prod-secret-key-with-at-least-32-bytes!!")
     monkeypatch.setenv("FLEETPULSE_RATE_LIMIT_REQUESTS", "7")
     monkeypatch.setenv("FLEETPULSE_REDIS_URL", "redis://cache:6379/1")
     settings = Settings()
     assert settings.environment == "production"
     assert settings.rate_limit_requests == 7
     assert settings.redis_url == "redis://cache:6379/1"
+
+
+def test_settings_rejects_weak_or_default_jwt_secret_outside_local(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FLEETPULSE_ENVIRONMENT", "production")
+    with pytest.raises(ValidationError):
+        Settings()
+    monkeypatch.setenv("FLEETPULSE_JWT_SECRET_KEY", "short-custom-secret-24!!")
+    with pytest.raises(ValidationError):
+        Settings()
+    monkeypatch.setenv("FLEETPULSE_JWT_SECRET_KEY", "a" * 32)
+    assert Settings().environment == "production"
+
+
+def test_settings_rejects_invalid_jwt_algorithm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FLEETPULSE_JWT_ALGORITHM", "none")
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_nul_byte_rejected_in_schemas() -> None:
+    with pytest.raises(ValidationError):
+        CreateParcelRequest.model_validate(_parcel_payload(parcel_id="P\x001"))
+    with pytest.raises(ValidationError):
+        IncidentTriageRequest.model_validate({"description": "bad\x00desc"})
 
 
 def test_settings_rejects_invalid_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:

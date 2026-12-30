@@ -3,17 +3,34 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 from pydantic import ValidationError
 
 from fleetpulse.domain.interfaces import AsyncCacheProvider
+from fleetpulse.exceptions import FleetPulseError
 from fleetpulse.schemas.triage_schema import (
     IncidentSeverity,
     IncidentTriageRequest,
     TriageReportResponse,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+_SEVERITY_RANK: dict[IncidentSeverity, int] = {
+    IncidentSeverity.LOW: 0,
+    IncidentSeverity.MEDIUM: 1,
+    IncidentSeverity.HIGH: 2,
+    IncidentSeverity.CRITICAL: 3,
+}
+
+
+def _at_least(baseline: IncidentSeverity, reported: IncidentSeverity | None) -> IncidentSeverity:
+    if reported is not None and _SEVERITY_RANK[reported] > _SEVERITY_RANK[baseline]:
+        return reported
+    return baseline
 
 
 def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
@@ -35,9 +52,8 @@ class MonsoonRoadClosureRule:
         return _contains_any(request.description, self._KEYWORDS)
 
     def evaluate(self, request: IncidentTriageRequest) -> TriageReportResponse:
-        critical = request.reported_severity is IncidentSeverity.CRITICAL
         return TriageReportResponse(
-            severity=IncidentSeverity.CRITICAL if critical else IncidentSeverity.HIGH,
+            severity=_at_least(IncidentSeverity.HIGH, request.reported_severity),
             summary="Weather-driven road closure is disrupting last-mile routes.",
             cited_sop_ids=["SOP-SL-MONSOON-01"],
             recommended_actions=[
@@ -58,7 +74,7 @@ class ExpressSlaSpikeRule:
 
     def evaluate(self, request: IncidentTriageRequest) -> TriageReportResponse:
         return TriageReportResponse(
-            severity=IncidentSeverity.HIGH,
+            severity=_at_least(IncidentSeverity.HIGH, request.reported_severity),
             summary="Express SLA breach risk detected; escalate before deadlines lapse.",
             cited_sop_ids=["SOP-SLA-ESCALATION-02"],
             recommended_actions=[
@@ -77,7 +93,7 @@ class DepotBacklogRule:
 
     def evaluate(self, request: IncidentTriageRequest) -> TriageReportResponse:
         return TriageReportResponse(
-            severity=IncidentSeverity.MEDIUM,
+            severity=_at_least(IncidentSeverity.MEDIUM, request.reported_severity),
             summary="Depot backlog or congestion is slowing parcel throughput.",
             cited_sop_ids=["SOP-DEPOT-REBALANCE-03"],
             recommended_actions=[
@@ -114,7 +130,7 @@ def default_rules() -> tuple[TriageRule, ...]:
 
 
 class TriageRuleEngine:
-    """First-match-wins rule chain with fingerprint-keyed response caching."""
+    """First-match-wins rule chain with fault-tolerant fingerprint-keyed caching."""
 
     def __init__(
         self,
@@ -130,26 +146,35 @@ class TriageRuleEngine:
     def fingerprint(request: IncidentTriageRequest) -> str:
         severity = request.reported_severity.value if request.reported_severity else ""
         normalized = " ".join(request.description.lower().split())
-        raw = "\x1f".join((request.zone_id or "", normalized, severity))
+        raw = "\x1f".join((request.zone_id or "", request.parcel_id or "", normalized, severity))
         return f"triage:fp:{hashlib.sha256(raw.encode()).hexdigest()}"
 
     async def evaluate(self, request: IncidentTriageRequest) -> TriageReportResponse:
         key = self.fingerprint(request)
         if self._cache is not None:
-            cached = await self._cache.get(key)
+            try:
+                cached = await self._cache.get(key)
+            except FleetPulseError:
+                _LOGGER.warning("Triage cache read failed for key=%s; computing live.", key)
+                cached = None
             if cached is not None:
                 try:
                     return TriageReportResponse.model_validate_json(cached)
                 except ValidationError:
                     pass  # corrupt entry: recompute and overwrite
+
         for rule in self._rules:
             if rule.matches(request):
                 report = rule.evaluate(request)
                 break
         else:
             report = DeterministicFallbackRule().evaluate(request)
+
         if self._cache is not None:
-            await self._cache.put(key, report.model_dump_json(), self._ttl)
+            try:
+                await self._cache.put(key, report.model_dump_json(), self._ttl)
+            except FleetPulseError:
+                _LOGGER.warning("Triage cache write failed for key=%s; returning report.", key)
         return report
 
 

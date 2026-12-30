@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 
 @runtime_checkable
 class AsyncCacheProvider(Protocol):
-    """Async string key-value cache with atomic counters (Redis-compatible)."""
+    """Async string key-value cache with atomic counters and single-use pops."""
 
     async def get(self, key: str) -> str | None:
         """Return the value for `key`, or `None` if absent or expired."""
@@ -19,6 +19,10 @@ class AsyncCacheProvider(Protocol):
 
     async def delete(self, key: str) -> bool:
         """Delete `key`, returning `True` if it existed."""
+        ...
+
+    async def pop(self, key: str) -> str | None:
+        """Atomically retrieve and delete `key`, returning its value or `None`."""
         ...
 
     async def incr(self, key: str, ttl_seconds: int | None = None) -> int:

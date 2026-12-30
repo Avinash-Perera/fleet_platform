@@ -41,6 +41,10 @@ class AuthorizationPolicy:
             return  # analysts are read-only across all zones
         self.require_zone_access(user, zone_id)
 
+    def authorize_ws_subscribe(self, user: AuthenticatedUser, zone_id: str) -> None:
+        """WebSocket zone stream subscription uses the same RBAC/ABAC policy as parcel reads."""
+        self.authorize_parcel_read(user, zone_id)
+
     def authorize_dispatch_claim(self, user: AuthenticatedUser, zone_id: str) -> None:
         self._role_and_zone(user, (UserRole.ADMIN, UserRole.DISPATCHER), zone_id)
 

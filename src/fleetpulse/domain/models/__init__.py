@@ -12,6 +12,8 @@ from fleetpulse.domain.models.dispatch_command import DispatchCommand
 from fleetpulse.domain.models.driver import Driver
 from fleetpulse.domain.models.parcel import Parcel
 from fleetpulse.domain.models.parcel_details import ParcelDetails
+from fleetpulse.domain.models.parcel_page import ParcelPage
+from fleetpulse.domain.models.parcel_record import ParcelRecord
 from fleetpulse.domain.models.route_stop import RouteStop
 from fleetpulse.domain.models.user_account import UserAccount
 from fleetpulse.domain.models.zone_pending_summary import ZonePendingSummary
@@ -23,6 +25,8 @@ __all__ = [
     "Driver",
     "Parcel",
     "ParcelDetails",
+    "ParcelPage",
+    "ParcelRecord",
     "RouteStop",
     "UserAccount",
     "UserRole",

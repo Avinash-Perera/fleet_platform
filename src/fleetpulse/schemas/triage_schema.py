@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
-from fleetpulse.schemas._common import REQUEST_CONFIG, RESPONSE_CONFIG, NonBlankStr
+from fleetpulse.schemas._common import (
+    REQUEST_CONFIG,
+    RESPONSE_CONFIG,
+    NonBlankStr,
+    _reject_nul_byte,
+)
+
+IncidentDescription = Annotated[
+    str, Field(min_length=1, max_length=8000), AfterValidator(_reject_nul_byte)
+]
 
 
 class IncidentSeverity(StrEnum):
@@ -19,7 +29,7 @@ class IncidentSeverity(StrEnum):
 class IncidentTriageRequest(BaseModel):
     model_config = REQUEST_CONFIG
 
-    description: str = Field(min_length=1, max_length=8000)
+    description: IncidentDescription
     zone_id: NonBlankStr | None = None
     parcel_id: NonBlankStr | None = None
     reported_severity: IncidentSeverity | None = None

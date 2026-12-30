@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
@@ -13,8 +14,12 @@ from typing import cast
 
 import pytest
 
-from fleetpulse.domain.models import AuthenticatedUser, DeliveryZone, Driver, UserRole
-from fleetpulse.exceptions import AuthorizationError
+from fleetpulse.domain.models import AuthenticatedUser, DeliveryZone, Driver, Parcel, UserRole
+from fleetpulse.exceptions import (
+    AuthorizationError,
+    NotFoundError,
+    OptimizationTimeoutError,
+)
 from fleetpulse.repositories import (
     InMemoryAsyncCacheAdapter,
     InMemoryDispatchRepository,
@@ -26,7 +31,13 @@ from fleetpulse.schemas.dispatch_schema import (
     DispatchWsEvent,
 )
 from fleetpulse.schemas.optimize_schema import PayloadOptimizeRequest
-from fleetpulse.services import AuthorizationPolicy, DispatchService, OptimizationService
+from fleetpulse.services import (
+    AuthorizationPolicy,
+    DispatchService,
+    OptimizationLimitError,
+    OptimizationService,
+    PostCommitActions,
+)
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 ADMIN = AuthenticatedUser("admin", UserRole.ADMIN)
@@ -57,79 +68,102 @@ class Env:
         self.policy = AuthorizationPolicy()
         self.svc = DispatchService(self.repo, self.cache, self.bus, self.policy, clock=lambda: NOW)
 
+    async def create(
+        self, actor: AuthenticatedUser, req: CreateParcelRequest, *, commit: bool = True
+    ) -> object:
+        post_commit = PostCommitActions()
+        record = await self.svc.create_parcel(actor, req, post_commit)
+        if commit:
+            await post_commit.run()
+        return record
+
 
 @pytest.fixture
 def env() -> Env:
     return Env()
 
 
-async def test_create_parcel_persists_caches_and_broadcasts(env: Env) -> None:
+async def test_create_parcel_defers_cache_and_broadcast_until_post_commit(env: Env) -> None:
     stream = cast(AsyncGenerator[str], env.bus.subscribe("zone:CMB-01"))
     async with aclosing(stream):
+        post_commit = PostCommitActions()
+        created = await env.svc.create_parcel(CMB, _create("P1"), post_commit)
+        assert await env.repo.get_parcel("P1") == created.parcel
+        # Before commit: nothing cached or published yet.
+        assert await env.cache.get("parcel:P1") is None
+        assert len(post_commit) == 2
+
         waiter = asyncio.create_task(anext(stream))
         await asyncio.sleep(0)
-        created = await env.svc.create_parcel(CMB, _create("P1"))
+        await post_commit.run()
         event = DispatchWsEvent.model_validate_json(await asyncio.wait_for(waiter, 1))
-    assert await env.repo.get_parcel("P1") == created
     assert await env.cache.get("parcel:P1") is not None
     assert (event.event_type, event.zone_id, event.parcel_id) == ("PARCEL_CREATED", "CMB-01", "P1")
+    assert event.schema_version == 1
+    assert len(event.event_id) == 32
 
 
 async def test_create_parcel_cross_zone_blocked_and_side_effect_free(env: Env) -> None:
+    post_commit = PostCommitActions()
     with pytest.raises(AuthorizationError):
-        await env.svc.create_parcel(KDY, _create("P1"))
+        await env.svc.create_parcel(KDY, _create("P1"), post_commit)
     assert await env.repo.get_parcel("P1") is None
     assert await env.cache.get("parcel:P1") is None
+    assert len(post_commit) == 0
 
 
-async def test_get_parcel_cache_hit_still_enforces_abac(env: Env) -> None:
-    await env.svc.create_parcel(CMB, _create("P1"))
+async def test_get_parcel_cache_hit_still_enforces_abac_and_hides_as_not_found(env: Env) -> None:
+    await env.create(CMB, _create("P1"))
     assert await env.cache.get("parcel:P1") is not None
     first = await env.svc.get_parcel(CMB, "P1")
-    assert first is not None
     assert await env.svc.get_parcel(CMB, "P1") == first  # served from cache
-    with pytest.raises(AuthorizationError):
+    with pytest.raises(NotFoundError):
         await env.svc.get_parcel(KDY, "P1")
 
 
 async def test_get_parcel_miss_backfill_and_corrupt_cache(env: Env) -> None:
-    assert await env.svc.get_parcel(ADMIN, "nope") is None
-    await env.svc.create_parcel(ADMIN, _create("P2"))
+    with pytest.raises(NotFoundError):
+        await env.svc.get_parcel(ADMIN, "nope")
+    await env.create(ADMIN, _create("P2"))
     await env.cache.delete("parcel:P2")
-    assert await env.svc.get_parcel(CMB, "P2") is not None
+    assert (await env.svc.get_parcel(CMB, "P2")).parcel.parcel_id == "P2"
     assert await env.cache.get("parcel:P2") is not None  # backfilled
     await env.cache.put("parcel:P2", "{corrupt")
-    assert await env.svc.get_parcel(CMB, "P2") is not None
-    with pytest.raises(AuthorizationError):
+    assert (await env.svc.get_parcel(CMB, "P2")).parcel.parcel_id == "P2"
+    with pytest.raises(NotFoundError):
         await env.svc.get_parcel(KDY, "P2")
 
 
-async def test_get_parcel_details_enforces_abac(env: Env) -> None:
-    await env.svc.create_parcel(ADMIN, _create("P1"))
+async def test_get_parcel_details_hides_unauthorized_as_not_found(env: Env) -> None:
+    await env.create(ADMIN, _create("P1"))
     details = await env.svc.get_parcel_details(CMB, "P1")
-    assert details is not None
     assert details.zone.zone_id == "CMB-01"
-    assert await env.svc.get_parcel_details(CMB, "missing") is None
-    with pytest.raises(AuthorizationError):
+    with pytest.raises(NotFoundError):
+        await env.svc.get_parcel_details(CMB, "missing")
+    with pytest.raises(NotFoundError):
         await env.svc.get_parcel_details(KDY, "P1")
 
 
 async def test_claim_picks_priority_then_sla_records_command_and_broadcasts(env: Env) -> None:
-    await env.svc.create_parcel(CMB, _create("LOW", priority=1))
-    await env.svc.create_parcel(
-        CMB, _create("LATE", priority=5, sla_deadline=NOW + timedelta(hours=9))
-    )
-    await env.svc.create_parcel(
-        CMB, _create("SOON", priority=5, sla_deadline=NOW + timedelta(hours=2))
-    )
+    await env.create(CMB, _create("LOW", priority=1))
+    await env.create(CMB, _create("LATE", priority=5, sla_deadline=NOW + timedelta(hours=9)))
+    await env.create(CMB, _create("SOON", priority=5, sla_deadline=NOW + timedelta(hours=2)))
     stream = cast(AsyncGenerator[str], env.bus.subscribe("zone:CMB-01"))
     async with aclosing(stream):
+        post_commit = PostCommitActions()
+        claimed = await env.svc.claim_next_parcel(
+            CMB, "CMB-01", ClaimParcelRequest(driver_id="D1"), post_commit
+        )
+        # Cache is not invalidated until commit finishes.
+        assert await env.cache.get("parcel:SOON") is not None
         waiter = asyncio.create_task(anext(stream))
         await asyncio.sleep(0)
-        claimed = await env.svc.claim_next_parcel(CMB, "CMB-01", ClaimParcelRequest(driver_id="D1"))
+        await post_commit.run()
         event = DispatchWsEvent.model_validate_json(await asyncio.wait_for(waiter, 1))
     assert claimed is not None
-    assert claimed.parcel_id == "SOON"
+    assert claimed.parcel.parcel_id == "SOON"
+    assert claimed.status == "ASSIGNED"
+    assert claimed.assigned_driver_id == "D1"
     (cmd,) = env.repo.commands
     assert (cmd.action, cmd.parcel_id, cmd.driver_id) == ("ASSIGN", "SOON", "D1")
     assert cmd.reason == "claimed_by:cmb"
@@ -139,30 +173,39 @@ async def test_claim_picks_priority_then_sla_records_command_and_broadcasts(env:
 
 
 async def test_claim_empty_zone_and_cross_zone(env: Env) -> None:
+    post_commit = PostCommitActions()
     assert (
-        await env.svc.claim_next_parcel(CMB, "CMB-01", ClaimParcelRequest(driver_id="D1")) is None
+        await env.svc.claim_next_parcel(
+            CMB, "CMB-01", ClaimParcelRequest(driver_id="D1"), post_commit
+        )
+        is None
     )
     assert env.repo.commands == ()
+    assert len(post_commit) == 0
     with pytest.raises(AuthorizationError):
-        await env.svc.claim_next_parcel(KDY, "CMB-01", ClaimParcelRequest(driver_id="D1"))
+        await env.svc.claim_next_parcel(
+            KDY, "CMB-01", ClaimParcelRequest(driver_id="D1"), post_commit
+        )
 
 
 async def test_concurrent_claims_never_double_assign(env: Env) -> None:
     for i in range(5):
-        await env.svc.create_parcel(ADMIN, _create(f"P{i}"))
+        await env.create(ADMIN, _create(f"P{i}"))
     results = await asyncio.gather(
         *(
-            env.svc.claim_next_parcel(CMB, "CMB-01", ClaimParcelRequest(driver_id="D1"))
+            env.svc.claim_next_parcel(
+                CMB, "CMB-01", ClaimParcelRequest(driver_id="D1"), PostCommitActions()
+            )
             for _ in range(10)
         )
     )
-    ids = [p.parcel_id for p in results if p is not None]
+    ids = [r.parcel.parcel_id for r in results if r is not None]
     assert len(ids) == len(set(ids)) == 5
 
 
 async def test_list_zones_with_pending_scoping(env: Env) -> None:
-    await env.svc.create_parcel(ADMIN, _create("C1"))
-    await env.svc.create_parcel(ADMIN, _create("K1", zone="KDY-01"))
+    await env.create(ADMIN, _create("C1"))
+    await env.create(ADMIN, _create("K1", zone="KDY-01"))
     all_zones = await env.svc.list_zones_with_pending(ADMIN)
     assert {s.zone.zone_id for s in all_zones} == {"CMB-01", "KDY-01"}
     mine = await env.svc.list_zones_with_pending(CMB)
@@ -184,9 +227,9 @@ async def test_optimization_runs_off_loop_and_is_optimal(env: Env) -> None:
 
             return super().submit(wrapped, *args, **kwargs)
 
-    await env.svc.create_parcel(ADMIN, _create("A", weight_kg=5.0, delivery_fee="60"))
-    await env.svc.create_parcel(ADMIN, _create("B", weight_kg=4.0, delivery_fee="50"))
-    await env.svc.create_parcel(ADMIN, _create("C", weight_kg=6.0, delivery_fee="70"))
+    await env.create(ADMIN, _create("A", weight_kg=5.0, delivery_fee="60"))
+    await env.create(ADMIN, _create("B", weight_kg=4.0, delivery_fee="50"))
+    await env.create(ADMIN, _create("C", weight_kg=6.0, delivery_fee="70"))
     request = PayloadOptimizeRequest(zone_id="CMB-01", max_capacity_kg=10.0)
     with SpyExecutor(max_workers=1) as pool:
         res = await OptimizationService(env.repo, env.policy, pool).optimize_zone_payload(
@@ -200,6 +243,51 @@ async def test_optimization_runs_off_loop_and_is_optimal(env: Env) -> None:
     assert res.currency == "LKR"
     default = await OptimizationService(env.repo, env.policy).optimize_zone_payload(ADMIN, request)
     assert default == res
+
+
+async def test_optimization_caps_currency_and_timeout(env: Env) -> None:
+    await env.create(ADMIN, _create("P1", weight_kg=2.0, currency="LKR"))
+    await env.create(ADMIN, _create("P2", weight_kg=2.0, currency="LKR"))
+    service = OptimizationService(env.repo, env.policy, max_capacity_kg=50.0, max_parcels=1)
+    with pytest.raises(OptimizationLimitError):
+        await service.optimize_zone_payload(
+            CMB, PayloadOptimizeRequest(zone_id="CMB-01", max_capacity_kg=51.0)
+        )
+    with pytest.raises(OptimizationLimitError):
+        await service.optimize_zone_payload(
+            CMB, PayloadOptimizeRequest(zone_id="CMB-01", max_capacity_kg=10.0)
+        )
+
+    await env.create(ADMIN, _create("P3", weight_kg=2.0, currency="USD"))
+    mixed_svc = OptimizationService(env.repo, env.policy, max_parcels=10)
+    with pytest.raises(OptimizationLimitError):
+        await mixed_svc.optimize_zone_payload(
+            CMB, PayloadOptimizeRequest(zone_id="CMB-01", max_capacity_kg=10.0)
+        )
+
+    class SlowExecutor(ThreadPoolExecutor):
+        def submit(self, fn, /, *args, **kwargs):  # type: ignore[no-untyped-def]
+            def slow(*a, **k):  # type: ignore[no-untyped-def]
+                time.sleep(0.2)
+                return fn(*a, **k)
+
+            return super().submit(slow, *args, **kwargs)
+
+    await env.repo.create_parcel(
+        Parcel(
+            parcel_id="K1",
+            zone_id="KDY-01",
+            weight_kg=2.0,
+            delivery_fee=Decimal("10"),
+            sla_deadline=NOW + timedelta(hours=1),
+        )
+    )
+    with SlowExecutor(max_workers=1) as pool:
+        slow_svc = OptimizationService(env.repo, env.policy, pool, timeout_seconds=0.03)
+        with pytest.raises(OptimizationTimeoutError):
+            await slow_svc.optimize_zone_payload(
+                KDY, PayloadOptimizeRequest(zone_id="KDY-01", max_capacity_kg=10.0)
+            )
 
 
 async def test_optimization_empty_zone_and_authz(env: Env) -> None:

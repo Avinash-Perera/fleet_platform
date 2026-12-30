@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
+
+from fleetpulse.exceptions import RepositoryError
 
 
 class RedisEventBroadcaster:
@@ -15,7 +19,10 @@ class RedisEventBroadcaster:
         self._redis = client
 
     async def publish(self, channel: str, payload_json: str) -> None:
-        await self._redis.publish(channel, payload_json)
+        try:
+            await self._redis.publish(channel, payload_json)
+        except RedisError as exc:
+            raise RepositoryError("Event publish failed.") from exc
 
     def subscribe(self, channel: str) -> AsyncIterator[str]:
         return self._listen(channel)
@@ -27,10 +34,14 @@ class RedisEventBroadcaster:
             async for message in pubsub.listen():
                 if message["type"] == "message":
                     yield str(message["data"])
+        except RedisError as exc:
+            raise RepositoryError("Event subscription failed.") from exc
         finally:
-            # Runs on aclose()/cancellation: no leaked server-side subscription or socket.
-            await pubsub.unsubscribe(channel)
-            await pubsub.aclose()
+            # Always close the pubsub socket even if UNSUBSCRIBE fails on a dropped connection.
+            with contextlib.suppress(RedisError):
+                await pubsub.unsubscribe(channel)
+            with contextlib.suppress(RedisError):
+                await pubsub.aclose()
 
 
 class InMemoryEventBroadcaster:

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from fleetpulse.domain.models import (
     DeliveryZone,
     Driver,
     Parcel,
     ParcelDetails,
+    ParcelRecord,
     UserAccount,
     UserRole,
 )
+from fleetpulse.domain.models.parcel_record import ParcelStatus
 from fleetpulse.repositories.orm_models import (
     DeliveryZoneModel,
     DriverModel,
@@ -27,6 +31,14 @@ def parcel_to_domain(row: ParcelModel) -> Parcel:
         sla_deadline=row.sla_deadline,
         priority=row.priority,
         currency=row.currency,
+    )
+
+
+def parcel_record_to_domain(row: ParcelModel) -> ParcelRecord:
+    return ParcelRecord(
+        parcel=parcel_to_domain(row),
+        status=cast(ParcelStatus, row.status),
+        assigned_driver_id=row.assigned_driver_id,
     )
 
 
@@ -69,7 +81,7 @@ def user_to_domain(row: UserModel) -> UserAccount:
         password_hash=row.password_hash,
         role=UserRole(row.role),
         created_at=row.created_at,
-        assigned_zones=frozenset(row.assigned_zones),
-        scopes=frozenset(row.scopes),
+        assigned_zones=frozenset(row.assigned_zones or ()),
+        scopes=frozenset(row.scopes or ()),
         is_active=row.is_active,
     )

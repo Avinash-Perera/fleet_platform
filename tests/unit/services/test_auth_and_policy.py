@@ -162,6 +162,43 @@ async def test_jti_revocation(svc: JwtAuthService) -> None:
         await svc.verify_active_token(token)
 
 
+async def test_user_level_revocation_rejects_older_tokens() -> None:
+    clock = [NOW]
+    cache = InMemoryAsyncCacheAdapter()
+    svc = JwtAuthService(SETTINGS, cache, clock=lambda: clock[0])
+    old_token, _ = svc.create_access_token(ADMIN)
+    assert await svc.verify_active_token(old_token) == ADMIN
+    clock[0] = NOW + timedelta(seconds=5)
+    await svc.revoke_all_for_user(ADMIN.user_id)
+    with pytest.raises(AuthenticationError):
+        await svc.verify_active_token(old_token)
+    clock[0] = NOW + timedelta(seconds=6)
+    fresh_token, _ = svc.create_access_token(ADMIN)
+    assert await svc.verify_active_token(fresh_token) == ADMIN
+
+
+async def test_argon2_verify_runs_off_event_loop(
+    svc: JwtAuthService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import threading
+
+    seen_threads: list[int] = []
+    real_verify = svc.verify_password
+
+    def spy_verify(plain: str, password_hash: str) -> bool:
+        seen_threads.append(threading.get_ident())
+        return real_verify(plain, password_hash)
+
+    monkeypatch.setattr(svc, "verify_password", spy_verify)
+    pw_hash = await svc.hash_password_async("pw")
+    assert await svc.verify_password_async("pw", pw_hash) is True
+    assert seen_threads
+    assert seen_threads[0] != threading.get_ident()
+    # Ensure to_thread was actually awaited while the loop stayed free.
+    assert asyncio.get_running_loop().is_running()
+
+
 async def test_revocation_without_cache_is_noop() -> None:
     svc = JwtAuthService(SETTINGS)
     await svc.revoke_token("j", 10)

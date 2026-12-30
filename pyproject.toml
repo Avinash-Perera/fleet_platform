@@ -36,6 +36,9 @@ packages = ["src/fleetpulse"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = ["-ra", "--strict-markers"]
+markers = [
+    "integration: live PostgreSQL and Redis integration tests (skipped when unreachable)",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

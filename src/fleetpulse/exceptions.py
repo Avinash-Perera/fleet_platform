@@ -46,7 +46,15 @@ class AuthorizationError(FleetPulseError):
     """Raised when an authenticated principal lacks permission for an action."""
 
 
-class DuplicateEmailError(FleetPulseError):
+class NotFoundError(FleetPulseError):
+    """Raised when a requested resource does not exist (or is hidden for ABAC)."""
+
+
+class ConflictError(FleetPulseError):
+    """Raised when a write violates uniqueness or state invariants."""
+
+
+class DuplicateEmailError(ConflictError):
     """Raised when creating a user whose email is already registered."""
 
     def __init__(self, email: str) -> None:
@@ -54,14 +62,26 @@ class DuplicateEmailError(FleetPulseError):
         self.email = email
 
 
+class RepositoryError(FleetPulseError):
+    """Raised when an underlying storage/cache/broker operation fails unexpectedly."""
+
+
+class OptimizationTimeoutError(FleetPulseError, TimeoutError):
+    """Raised when payload optimization exceeds the configured execution timeout."""
+
+
 __all__ = [
     "AuthenticationError",
     "AuthorizationError",
+    "ConflictError",
     "CycleDetectedError",
     "DuplicateEmailError",
     "EmptyStructureError",
     "FleetPulseError",
     "InvalidCommandError",
+    "NotFoundError",
+    "OptimizationTimeoutError",
     "RateLimitExceededError",
     "RecursionDepthExceededError",
+    "RepositoryError",
 ]
